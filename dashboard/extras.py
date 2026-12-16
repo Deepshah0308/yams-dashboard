@@ -277,7 +277,7 @@ def _arr_body(kind, conn, test):
     if not profile:
         raise SeerrError(f"{kind.capitalize()} has no quality profiles yet")
     folders = test.get("rootFolders") or []
-    root = folders[0]["path"] if folders else ("/data/media/tv" if kind == "sonarr" else "/data/media/movies")
+    root = folders[0]["path"] if folders else ("/data/tvshows" if kind == "sonarr" else "/data/movies")
     body = dict(conn, name=kind.capitalize(), activeProfileId=profile["id"], activeProfileName=profile["name"],
                 activeDirectory=root, is4k=False, isDefault=True, tags=[], externalUrl="",
                 syncEnabled=True, preventSearch=False, tagRequests=False)

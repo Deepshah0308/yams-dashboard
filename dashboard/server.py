@@ -181,12 +181,12 @@ def wait_for(url, headers=None, label="app", timeout=600):
 
 # --------------------------------------------------------------------------- Sonarr / Radarr
 ARR = {
-    "sonarr": {"title": "Sonarr", "base": SONARR, "key": "sonarr_key", "root": "/data/media/tv",
+    "sonarr": {"title": "Sonarr", "base": SONARR, "key": "sonarr_key", "root": "/data/tvshows",
                "category_field": "tvCategory", "category": "tv", "rename_field": "renameEpisodes"},
-    "radarr": {"title": "Radarr", "base": RADARR, "key": "radarr_key", "root": "/data/media/movies",
+    "radarr": {"title": "Radarr", "base": RADARR, "key": "radarr_key", "root": "/data/movies",
                "category_field": "movieCategory", "category": "movies", "rename_field": "renameMovies"},
     # An Extra: only used while it's switched on
-    "lidarr": {"title": "Lidarr", "base": LIDARR, "key": "lidarr_key", "root": "/data/media/music",
+    "lidarr": {"title": "Lidarr", "base": LIDARR, "key": "lidarr_key", "root": "/data/music",
                "category_field": "musicCategory", "category": "music", "rename_field": "renameTracks",
                "api": "v1", "extra": True},
 }
@@ -229,6 +229,8 @@ def ensure_root_folder(kind):
         return False
     if any(f.get("path", "").rstrip("/") == root for f in folders or []):
         return True
+    if PROFILE.adopted and folders:
+        return True  # the user's own folder layout wins
     body = {"path": root}
     if kind == "lidarr":
         # Lidarr's root folders also carry the defaults new artists get.
@@ -284,6 +286,8 @@ def ensure_download_client(kind, force=False):
     if not ok(status) or not isinstance(clients, list):
         return False
     existing = [c for c in clients if c.get("implementation") == "QBittorrent"]
+    if PROFILE.adopted and not force and any(c.get("enable") for c in existing):
+        return True  # the user's own working entry: leave it as it is
     if existing:
         client = existing[0]
         current = {f.get("name"): f.get("value") for f in client.get("fields", [])}
@@ -449,6 +453,8 @@ def ensure_prowlarr_app(kind):
     if not ok(status) or not isinstance(apps, list):
         return False
     existing = next((a for a in apps if a.get("implementation") == app["name"]), None)
+    if PROFILE.adopted and existing and existing.get("syncLevel") != "disabled":
+        return True  # the user's own link: leave it as it is
     if existing:
         current = {f.get("name"): f.get("value") for f in existing.get("fields", [])}
         pointed_right = (current.get("baseUrl") or "").rstrip("/") == values["baseUrl"] and \
@@ -485,6 +491,8 @@ def ensure_prowlarr_app(kind):
 
 @one_at_a_time
 def ensure_flaresolverr():
+    if PROFILE.adopted and "flaresolverr" not in PROFILE.services:
+        return True  # stock YAMS has no FlareSolverr
     """FlareSolverr, used by any indexer tagged "flaresolverr"."""
     api, h = prowlarr_api()
     status, tags = http("GET", f"{api}/tag", headers=h)
@@ -657,9 +665,9 @@ def ensure_jellyfin_libraries(h):
     existing = folders or []
     paths = {p for f in existing for p in (f.get("Locations") or [])}
     added = []
-    wanted = [("Movies", "movies", "/data/media/movies"), ("Shows", "tvshows", "/data/media/tv")]
+    wanted = [("Movies", "movies", "/data/movies"), ("Shows", "tvshows", "/data/tvshows")]
     if extras.enabled("lidarr"):
-        wanted.append(("Music", "music", "/data/media/music"))
+        wanted.append(("Music", "music", "/data/music"))
     for name, ctype, path in wanted:
         if path in paths or any(f.get("Name") == name for f in existing):
             continue
@@ -969,9 +977,12 @@ def clean_wireguard(text):
 # --------------------------------------------------------------------------- Docker
 # Only this app's containers are ever touched: every call is scoped to the
 # compose project label, and restarts are limited to the list below.
+MEDIA = PROFILE.media_server
+MEDIA_NAME = {"jellyfin": "Jellyfin", "emby": "Emby", "plex": "Plex"}[MEDIA]
+MEDIA_HEALTH = {"jellyfin": "/health", "emby": "/System/Info/Public", "plex": "/identity"}[MEDIA]
 SERVICES = [
     # (service, display name, what it does, open link)
-    ("jellyfin", "Jellyfin", "Watch everything, on any screen", "jellyfin"),
+    (MEDIA, MEDIA_NAME, "Watch everything, on any screen", "jellyfin"),
     ("sonarr", "Sonarr", "TV shows: follows series and grabs new episodes", "/sonarr/"),
     ("radarr", "Radarr", "Movies: finds and organises films", "/radarr/"),
     ("prowlarr", "Prowlarr", "Indexers: where YAMS searches", "/prowlarr/"),
@@ -981,10 +992,20 @@ SERVICES = [
     ("flaresolverr", "FlareSolverr", "Helps Prowlarr past Cloudflare checks", None),
 ]
 EXTRA_SERVICES = [(name, x["name"], x["what"], x["link"]) for name, x in extras.EXTRAS.items()]
+if PROFILE.adopted:
+    # An existing YAMS: the apps it really has, then the user's own containers. No Extras.
+    SERVICES = [s for s in SERVICES if s[0] in PROFILE.services]
+    if "lidarr" in PROFILE.services:
+        SERVICES.append(("lidarr", "Lidarr", "Music: follows artists and grabs new albums", None))
+    SERVICES += [(c["container"], c.get("name") or c["container"], c.get("what") or "Your own container", None)
+                 for c in PROFILE.custom]
+    EXTRA_SERVICES = []
 LOG_SERVICES = [s[0] for s in SERVICES] + list(extras.ORDER) + ["dashboard", "web", "init"]
 LOG_LABELS = {s[0]: s[1] for s in SERVICES + EXTRA_SERVICES}
 LOG_LABELS.update({"dashboard": "YAMS dashboard", "web": "Router (Caddy)", "init": "First-boot setup"})
 RESTARTABLE = {s[0] for s in SERVICES} | set(extras.ORDER)
+if PROFILE.adopted:
+    LOG_SERVICES = [s[0] for s in SERVICES]  # no Canopy router or first-boot container here
 
 
 def services_now():
@@ -1311,6 +1332,8 @@ def check_vpn():
     transfer = qb_get("/api/v2/transfer/info")
     if isinstance(transfer, dict):
         result["qbit_ip"] = transfer.get("last_external_address_v4") or None
+    if not result["vpn_ip"] and result["qbit_in_vpn"]:
+        result["vpn_ip"] = result["qbit_ip"]
     result["protected"] = bool(
         result["vpn_ip"] and result["qbit_in_vpn"]
         and (not result["home_ip"] or result["home_ip"] != result["vpn_ip"])
@@ -1488,7 +1511,7 @@ def fix_qbittorrent():
 def fix_folders():
     notes, problems = [], []
     containers = project_containers() or {}
-    init = containers.get("init")
+    init = None if PROFILE.adopted else containers.get("init")
     if init:
         docker("POST", f"/containers/{init['id']}/start", timeout=30)
         for _ in range(30):
@@ -1504,8 +1527,10 @@ def fix_folders():
             notes.append(f"{ARR[k]['title']} saves to {ARR[k]['root']}")
         else:
             problems.append(f"{ARR[k]['title']} wouldn't accept its library folder")
-    h = jellyfin_headers()
-    if not h:
+    h = None if PROFILE.adopted else jellyfin_headers()  # adopted installs: libraries stay the user's
+    if PROFILE.adopted:
+        pass
+    elif not h:
         problems.append("YAMS can't log in to Jellyfin (was its password changed?)")
     else:
         added = ensure_jellyfin_libraries(h)
@@ -1547,6 +1572,11 @@ def fix_search():
 
 
 def fix_vpn():
+    if PROFILE.adopted:
+        if "gluetun" not in PROFILE.services:
+            return False, "This YAMS has no VPN container. Run YAMS's own installer again and choose a VPN."
+        restart_service("gluetun")
+        return True, "Restarting the VPN. Downloads pause for about a minute."
     if not (os.path.exists(WG_PATH) and os.path.getsize(WG_PATH) > 0):
         return False, "No VPN is set up yet. Paste your WireGuard file in step 1 first."
     restart_service("gluetun")
@@ -1554,6 +1584,16 @@ def fix_vpn():
 
 
 def fix_all():
+    if PROFILE.adopted:
+        # Only what the checks found wrong; settings that already work are left alone.
+        ids = []
+        for c in connection_checks():
+            if not c["ok"] and c.get("fix") and c["fix"] not in ids:
+                ids.append(c["fix"])
+        if not ids:
+            return True, "Nothing to fix: everything is connected."
+        results = [FIXES[i][1]() for i in ids]
+        return all(r[0] for r in results), " ".join(r[1] for r in results)
     results = [fix_prowlarr(), fix_qbittorrent(), fix_folders()]
     good = all(r[0] for r in results)
     return good, " ".join(r[1] for r in results)
@@ -1571,15 +1611,109 @@ FIXES = {
 fix_state = {}  # id -> {"running", "ok", "message", "at"}
 
 
+class FixStopped(Exception):
+    pass
+
+
+CHANGES_SETTINGS = {"prowlarr", "qbittorrent", "folders", "all"}
+BACKUP_APPS = {"sonarr": "v3", "radarr": "v3", "prowlarr": "v1", "lidarr": "v1"}
+
+
+def backup_apps():
+    """Ask each running *arr to save its own backup (restorable from System > Backup in the app).
+    Returns (True, names) or (False, why). Nothing is changed when this fails."""
+    done = []
+    for kind, version in BACKUP_APPS.items():
+        if kind not in PROFILE.services:
+            continue
+        api = f"{PROFILE.url(kind)}/api/{version}"
+        h = {"X-Api-Key": PROFILE.api_key(kind)}
+        status, _ = http("GET", f"{api}/system/status", headers=h, timeout=5)
+        if not ok(status):
+            continue  # not running: a fix can't change it either
+        title = kind.capitalize()
+        status, cmd = http("POST", f"{api}/command", {"name": "Backup"}, headers=h)
+        if not ok(status) or not isinstance(cmd, dict) or "id" not in cmd:
+            return False, f"{title} didn't start a backup"
+        for _ in range(60):
+            status, cmd = http("GET", f"{api}/command/{cmd['id']}", headers=h)
+            state = (cmd or {}).get("status") if isinstance(cmd, dict) else None
+            if state == "completed":
+                break
+            if state in ("failed", "aborted", "cancelled", "orphaned"):
+                return False, f"{title}'s backup failed"
+            time.sleep(2)
+        else:
+            return False, f"{title}'s backup didn't finish within two minutes"
+        done.append(title)
+    return True, done
+
+
 def run_fix(fix_id):
     fix_state[fix_id] = {"running": True, "ok": None, "message": "Working\u2026", "at": time.time()}
     try:
+        backed_up = None
+        if PROFILE.adopted and fix_id in CHANGES_SETTINGS:
+            fix_state[fix_id]["message"] = "Backing up your apps' settings first\u2026"
+            good, result = backup_apps()
+            if not good:
+                raise FixStopped(f"Stopped before changing anything: {result}. Check that app, then try again.")
+            backed_up = result
         good, message = FIXES[fix_id][1]()
+        if backed_up:
+            message += f" Backed up {' and '.join(backed_up)} first; restore from System \u2192 Backup in each app."
+    except FixStopped as err:
+        good, message = False, str(err)
     except Exception as err:
         traceback.print_exc()
         good, message = False, f"That fix hit an error: {err}"
     fix_state[fix_id] = {"running": False, "ok": good, "message": message, "at": time.time()}
     print(f"[yams] Fix '{FIXES[fix_id][0]}': {message}", flush=True)
+
+
+# --------------------------------------------------------------------------- checks
+def _check(cid, good, text, fix=None, hint=None):
+    return {"id": cid, "ok": bool(good), "text": text, "fix": None if good else fix, "hint": None if good else hint}
+
+
+def connection_checks():
+    """What's connected and what's missing, read-only: GET requests only, nothing is changed."""
+    checks = []
+    for kind, shelf in (("sonarr", "TV shows"), ("radarr", "movies")):
+        title = ARR[kind]["title"]
+        if not _arr_up(kind):
+            checks.append(_check(f"{kind}-up", False, f"{title} isn't answering.",
+                                 hint=f"Restart {title} under Your apps, or open its logs there."))
+            continue
+        api, h = arr_api(kind)
+        _, clients = http("GET", f"{api}/downloadclient", headers=h)
+        good = any(c.get("implementation") == "QBittorrent" and c.get("enable") for c in clients or [] if isinstance(c, dict))
+        checks.append(_check(f"{kind}-client", good, f"{title} sends downloads to qBittorrent." if good
+                             else f"{title} isn't connected to qBittorrent.", fix="qbittorrent"))
+        _, folders = http("GET", f"{api}/rootfolder", headers=h)
+        good = isinstance(folders, list) and len(folders) > 0
+        checks.append(_check(f"{kind}-folder", good, f"{title} has a folder for {shelf}." if good
+                             else f"{title} has no folder for {shelf} yet.", fix="folders"))
+    api, h = prowlarr_api()
+    status, apps = http("GET", f"{api}/applications", headers=h)
+    if not ok(status):
+        checks.append(_check("prowlarr-up", False, "Prowlarr isn't answering.",
+                             hint="Restart Prowlarr under Your apps, or open its logs there."))
+    else:
+        linked = {a.get("implementation") for a in apps or [] if isinstance(a, dict) and a.get("syncLevel") != "disabled"}
+        missing = [ARR[k]["title"] for k in ("sonarr", "radarr") if ARR[k]["title"] not in linked]
+        checks.append(_check("prowlarr-apps", not missing, "Prowlarr shares its indexers with Sonarr and Radarr." if not missing
+                             else f"Prowlarr isn't sharing indexers with {' and '.join(missing)}.", fix="prowlarr"))
+    behind = PROFILE.services.get("qbittorrent", {}).get("via") == "gluetun"
+    checks.append(_check("vpn-route", behind, "qBittorrent downloads through the VPN." if behind
+                         else "qBittorrent doesn't download through a VPN.",
+                         hint="This YAMS was installed without a VPN. Run YAMS's own installer again and choose one."))
+    return checks
+
+
+def headline(checks):
+    bad = [c for c in checks if not c["ok"]]
+    return "Everything is running and connected." if not bad else bad[0]["text"]
 
 
 # --------------------------------------------------------------------------- status
@@ -1620,7 +1754,8 @@ def describe(service, container, answering):
 def gather_status():
     s = secrets()
     vpn_meta = read_json(f"{STATE_DIR}/vpn.json", {})
-    vpn = {"configured": os.path.exists(WG_PATH) and os.path.getsize(WG_PATH) > 0,
+    vpn = {"configured": ("gluetun" in PROFILE.services) if PROFILE.adopted
+           else os.path.exists(WG_PATH) and os.path.getsize(WG_PATH) > 0,
            "connected": False, "ip": None, "country": None,
            "server": vpn_meta.get("server"), "saved_at": vpn_meta.get("saved_at")}
     if vpn["configured"]:
@@ -1628,12 +1763,16 @@ def gather_status():
                               headers={"X-API-Key": s.get("gluetun_key", "")}, timeout=4)
         if ok(status) and isinstance(ipinfo, dict) and ipinfo.get("public_ip"):
             vpn.update(connected=True, ip=ipinfo.get("public_ip"), country=ipinfo.get("country"))
+    containers = project_containers() if docker_available() else None
+    if PROFILE.adopted and vpn["configured"] and not vpn["connected"]:
+        # YAMS's gluetun may want a key we don't have; its own health check says whether the tunnel is up.
+        vpn["connected"] = "(healthy)" in ((containers or {}).get("gluetun") or {}).get("status", "")
 
     sh = {"X-Api-Key": s.get("sonarr_key", "")}
     rh = {"X-Api-Key": s.get("radarr_key", "")}
     ph = {"X-Api-Key": s.get("prowlarr_key", "")}
     answering = {
-        "jellyfin": service_up(f"{JELLYFIN}/health"),
+        MEDIA: service_up(PROFILE.url(MEDIA) + MEDIA_HEALTH),
         "sonarr": service_up(f"{SONARR}/ping"),
         "radarr": service_up(f"{RADARR}/ping"),
         "prowlarr": service_up(f"{PROWLARR}/ping"),
@@ -1642,10 +1781,13 @@ def gather_status():
         "gluetun": vpn["connected"],
         "flaresolverr": service_up(f"{PROFILE.url('flaresolverr')}/health"),
     }
-    containers = project_containers() if docker_available() else None
-    on = extras.enabled_list()
+    on = [] if PROFILE.adopted else extras.enabled_list()
     answering["seerr"] = "seerr" in on and service_up(f"{SEERR}/api/v1/status")
     answering["lidarr"] = "lidarr" in on and service_up(f"{LIDARR}/ping")
+    if PROFILE.adopted:
+        answering["lidarr"] = "lidarr" in PROFILE.services and service_up(f"{LIDARR}/ping")
+        for c in PROFILE.custom:  # the user's own containers: running is the best sign we have
+            answering[c["container"]] = ((containers or {}).get(c["container"]) or {}).get("state") == "running"
     for name in ("recyclarr", "unpackerr", "decluttarr"):  # no web page: running is the best sign
         answering[name] = name in on and ((containers or {}).get(name) or {}).get("state") == "running"
     apps = []
@@ -1667,6 +1809,8 @@ def gather_status():
                 "waiting": "qBittorrent is set up and switches on once the VPN is connected.",
                 "unreachable": "Can't reach qBittorrent right now. YAMS checks again every 10 minutes.",
             }.get(client_status[service]["state"])
+        if PROFILE.adopted:
+            link = published_link(service)
         apps.append({"service": service, "name": name, "what": what, "link": link,
                      "tone": tone, "label": label, "detail": detail, "note": note,
                      "can_restart": service in RESTARTABLE and bool(c)})
@@ -1676,7 +1820,12 @@ def gather_status():
     movies = count(f"{RADARR}/api/v3/movie", rh) if answering["radarr"] else None
     dl = downloads() if answering["qbittorrent"] else None
     setup = setup_state()
+    checks = connection_checks() if PROFILE.adopted else None
     return {
+        "mode": PROFILE.mode,
+        "checks": checks,
+        "headline": headline(checks) if checks is not None else None,
+        "media_server": MEDIA_NAME,
         "version": YAMS_VERSION,
         "docker": containers is not None,
         "vpn": vpn,
@@ -1690,7 +1839,8 @@ def gather_status():
         or (updater.job["step"] if updater.job["active"] else None),
         "backup": backups.status(),
         "updates": updater.status(),
-        "fixes": [{"id": k, "label": v[0], **fix_state.get(k, {})} for k, v in FIXES.items()],
+        "fixes": [{"id": k, "label": v[0], **fix_state.get(k, {})} for k, v in FIXES.items()
+                  if not (PROFILE.adopted and k == "rescan")],  # rescanning needs Jellyfin's login
         "extras": extras_status(containers),
         "prowlarr_vpn": os.path.exists(PROWLARR_VPN_FLAG),
         "seerr_port": SEERR_PORT,
@@ -1704,13 +1854,20 @@ def gather_status():
     }
 
 
+def published_link(service):
+    """Adopted installs have no router: link to the port the app publishes on this machine."""
+    svc = PROFILE.services.get(service) or next((c for c in PROFILE.custom if c["container"] == service), {})
+    port = svc.get("published")
+    return f":{port}{svc.get('url_base', '')}/" if port else None
+
+
 def status_loop():
     qbit_was_up = False
     while True:
         try:
             status_cache["data"] = gather_status()
             qbit_up = bool(status_cache["data"]["answering"].get("qbittorrent"))
-            if qbit_up and not qbit_was_up:
+            if qbit_up and not qbit_was_up and not PROFILE.adopted:
                 # The VPN just came up: switch on download clients saved while it was down.
                 threading.Thread(target=enable_download_clients, daemon=True).start()
             qbit_was_up = qbit_up
@@ -1757,6 +1914,10 @@ def widget_downloads():
 
 
 # --------------------------------------------------------------------------- HTTP
+# Check-only mode: what an adopted install can do. Everything else is Canopy's own setup.
+ADOPT_ALLOWED = {"/api/fix", "/api/restart", "/api/restart-all", "/api/vpn-check"}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
@@ -1871,6 +2032,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/logout":
             auth.logout(self.token())
             return self.send(200, {"ok": True}, headers={"Set-Cookie": auth.set_cookie("", 0)})
+        if PROFILE.adopted and path not in ADOPT_ALLOWED:
+            return self.send(404, {"error": "Not available for an existing YAMS install."})
         if path == "/api/backups/upload":
             try:
                 length = int(self.headers.get("Content-Length") or 0)
@@ -2002,9 +2165,15 @@ def main():
         backups.resume_after_crash()
     except Exception:
         traceback.print_exc()
-    threading.Thread(target=backups.scheduler, daemon=True).start()
     updater.hooks.update(docker=docker, containers=project_containers, inspect=inspect,
                          backup=backup_before_update, set_busy=set_busy)
+    if PROFILE.adopted:
+        # Check-only: nothing changes until the user clicks Fix. Backups, updates (YAMS has
+        # Watchtower) and Extras stay with YAMS itself.
+        threading.Thread(target=status_loop, daemon=True).start()
+        serve()
+        return
+    threading.Thread(target=backups.scheduler, daemon=True).start()
     threading.Thread(target=updater.scheduler, daemon=True).start()
     if not os.path.exists(SETUP_PATH):
         write_json(SETUP_PATH, {"done": {}, "message": "Getting everything ready\u2026"})
@@ -2017,6 +2186,10 @@ def main():
         threading.Thread(target=run_extra_wiring, args=(name,), daemon=True).start()
     threading.Thread(target=status_loop, daemon=True).start()
     threading.Thread(target=connection_watch, daemon=True).start()
+    serve()
+
+
+def serve():
     if not auth.has_password():
         print("[yams] No dashboard password yet. Set one with: docker exec -it yams-dashboard python3 auth.py", flush=True)
     print(f"[yams] dashboard on {BIND}:{PORT}", flush=True)

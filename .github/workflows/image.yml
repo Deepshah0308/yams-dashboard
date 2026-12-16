@@ -19,6 +19,8 @@ jobs:
           python-version: "3.12"
       - run: pip install pytest
       - run: python -m pytest -q
+      - name: Check install.sh
+        run: bash -n install.sh && shellcheck install.sh
 
   image:
     needs: test

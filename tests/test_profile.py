@@ -95,3 +95,18 @@ def test_bad_values_are_refused(tmp_path, change):
     change(data)
     with pytest.raises(yams_profile.ProfileError):
         yams_profile.load(write(tmp_path, data))
+
+
+def test_mode_defaults_to_fresh_and_accepts_adopt(tmp_path):
+    assert not yams_profile.load(conftest.PROFILE_PATH).adopted
+    data = copy.deepcopy(conftest.PROFILE)
+    data.update(mode="adopt", networks=["yams_network", "yams_default"])
+    assert yams_profile.load(write(tmp_path, data)).adopted
+
+
+@pytest.mark.parametrize("field,value", [("mode", "takeover"), ("networks", ["bad name"]), ("networks", "yams_network")])
+def test_bad_mode_or_networks_are_refused(tmp_path, field, value):
+    data = copy.deepcopy(conftest.PROFILE)
+    data[field] = value
+    with pytest.raises(yams_profile.ProfileError):
+        yams_profile.load(write(tmp_path, data))

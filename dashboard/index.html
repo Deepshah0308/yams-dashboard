@@ -410,6 +410,17 @@
   @media (prefers-reduced-motion: reduce) {
     * { transition: none !important; }
   }
+
+  /* ---------- existing YAMS: check-only ---------- */
+  body:not(.adopt) .adopt-only, body.adopt .canopy-only { display: none !important; }
+  .headline-fix { margin: 0 0 1.25rem; }
+  .feed > section:first-child .section-head { margin-top: 0; }
+  ul.checks { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--seam); }
+  ul.checks li { display: grid; grid-template-columns: auto 1fr; gap: .1rem .75rem; padding: .8rem 0; border-bottom: 1px solid var(--seam); }
+  ul.checks .dot { margin-top: .55rem; background: var(--go); }
+  ul.checks .bad .dot { background: var(--stop); }
+  ul.checks .bad .check-text { font-weight: 700; }
+  ul.checks .check-hint { grid-column: 2; color: var(--dust); font-size: .95rem; }
 </style>
 </head>
 <body>
@@ -427,19 +438,21 @@
   <p class="brand"><b>YAMS</b> Dashboard <span id="version"></span><button class="link-btn signout" id="signout" type="button">Sign out</button></p>
   <ul class="bulbs" id="bulbs" aria-label="App status"></ul>
   <h1 id="headline">Getting your media server ready…</h1>
+  <p class="adopt-only headline-fix"><button class="btn" id="fix-connections" type="button" hidden>Fix connections</button></p>
   <p class="ticker" id="ticker"><span class="spark" aria-hidden="true"></span><span id="ticker-text">Starting up</span></p>
   <nav class="index" aria-label="On this page"><ul>
+    <li class="adopt-only"><a href="#checks-head">Connections</a></li>
     <li><a href="#apps-head">Your apps</a></li>
-    <li><a href="#extras-head">Extras</a></li>
+    <li class="canopy-only"><a href="#extras-head">Extras</a></li>
     <li><a href="#fixes-head">Quick fixes</a></li>
     <li><a href="#vpn-head">VPN check</a></li>
-    <li><a href="#updates-head">Updates</a></li>
-    <li><a href="#backups-head">Backups</a></li>
+    <li class="canopy-only"><a href="#updates-head">Updates</a></li>
+    <li class="canopy-only"><a href="#backups-head">Backups</a></li>
   </ul></nav>
   </header>
   <div class="feed">
 
-  <details class="setup" id="setup" open>
+  <details class="setup canopy-only" id="setup" open>
   <summary><h2 class="section-title">Get started</h2><span class="setup-done" id="setup-done"></span></summary>
   <ol class="rail">
     <li class="step" id="step-vpn">
@@ -514,6 +527,11 @@
   </ol>
   </details>
 
+  <section class="adopt-only" aria-labelledby="checks-title">
+    <div class="section-head" id="checks-head"><h2 class="section-title" id="checks-title">Connections</h2></div>
+    <ul class="checks" id="checks"></ul>
+  </section>
+
   <section id="downloads-section" hidden>
     <h2 class="section-title">Downloading now</h2>
     <ul class="dl" id="downloads"></ul>
@@ -527,10 +545,10 @@
   <ul class="apps" id="apps"></ul>
   <p class="muted small" id="docker-note" hidden>YAMS can't reach Docker, so logs and restarts are unavailable. Reinstalling the app usually fixes this.</p>
 
-  <div class="section-head" id="extras-head">
+  <div class="section-head canopy-only" id="extras-head">
     <h2 class="section-title">Extras</h2>
   </div>
-  <div class="panel">
+  <div class="panel canopy-only">
     <p class="muted small" style="margin:0">Optional apps that come with YAMS. Switch one on and YAMS connects it to everything else; switch it off and it stops using memory.</p>
     <ul class="fixes" id="extras"></ul>
   </div>
@@ -558,7 +576,7 @@
       </dl>
       <p class="verdict" id="vpn-verdict"></p>
     </div>
-    <ul class="fixes">
+    <ul class="fixes canopy-only">
       <li>
         <span class="fix-name">Search through the VPN</span>
         <span class="fix-what">For internet providers that block indexer sites: Prowlarr's searches and FlareSolverr go through the VPN too. If the VPN drops, searches pause instead of going around it.</span>
@@ -568,11 +586,11 @@
     </ul>
   </div>
 
-  <div class="section-head" id="updates-head">
+  <div class="section-head canopy-only" id="updates-head">
     <h2 class="section-title">Updates</h2>
     <button class="link-btn" id="updates-check" type="button">Check for updates</button>
   </div>
-  <div class="panel">
+  <div class="panel canopy-only">
     <p class="muted small">YAMS checks Docker Hub for newer versions of each app. Updating backs up your settings first, then swaps each app for its newest version, keeping all your settings. You don't need to wait for a new YAMS release.</p>
     <div class="row">
       <button class="btn" id="updates-apply" type="button" hidden>Update all apps</button>
@@ -589,11 +607,11 @@
     </div>
   </div>
 
-  <div class="section-head" id="backups-head">
+  <div class="section-head canopy-only" id="backups-head">
     <h2 class="section-title">Backups</h2>
     <button class="link-btn" id="backup-now" type="button">Back up now</button>
   </div>
-  <div class="panel">
+  <div class="panel canopy-only">
     <p class="muted small">Saves every app's settings, history, logins and your VPN file, like <code>yams backup</code>. Apps pause for a moment while it's written. Your movies and shows aren't included; they stay in Downloads → media. Backups are kept in <strong>Downloads → yams-backups</strong>.</p>
     <div class="row">
       <label class="field">Automatic backups
@@ -690,7 +708,8 @@ function renderApps(s) {
     detail.hidden = !app.detail && !app.note;
     detail.textContent = app.detail ? `Last log line: ${app.detail.replace(/^\S+Z\s/, "")}` : (app.note || "");
     const open = li.querySelector("[data-open]");
-    if (open) open.href = app.link === "jellyfin" ? jellyUrl(s.jellyfin_port)
+    if (open) open.href = app.link && app.link.startsWith(":") ? `${location.protocol}//${location.hostname}${app.link}`
+      : app.link === "jellyfin" ? jellyUrl(s.jellyfin_port)
       : app.link === "seerr" ? jellyUrl(s.seerr_port) : app.link;
     const rb = li.querySelector("[data-restart]");
     rb.hidden = !app.can_restart;
@@ -804,6 +823,31 @@ function renderSteps(s) {
   $("ticker").classList.toggle("done", setupDone);
 }
 
+// ---------------------------------------------------------------- checks (existing YAMS)
+function renderChecks(s) {
+  $("headline").textContent = s.headline || "Checking your apps\u2026";
+  const fixable = s.checks.some((c) => !c.ok && c.fix);
+  const all = (s.fixes || []).find((f) => f.id === "all") || {};
+  const btn = $("fix-connections");
+  btn.hidden = !fixable && !all.running;
+  btn.disabled = !!all.running || !!s.busy_all;
+  btn.textContent = all.running ? "Fixing\u2026" : "Fix connections";
+  const bad = s.checks.filter((c) => !c.ok).length;
+  $("ticker-text").textContent = all.running ? (all.message || "Working\u2026")
+    : all.message && Date.now() / 1000 - all.at < 300 ? all.message
+    : bad ? `${bad} of ${s.checks.length} checks need attention` : `All ${s.checks.length} checks pass`;
+  $("ticker").classList.toggle("done", !bad);
+  $("checks").innerHTML = s.checks.map((c) => `
+    <li class="${c.ok ? "good" : "bad"}"><span class="dot" aria-hidden="true"></span>
+      <span class="check-text">${esc(c.text)}<span class="sr">${c.ok ? " (OK)" : " (needs attention)"}</span></span>
+      ${c.hint ? `<span class="check-hint">${esc(c.hint)}</span>` : ""}
+    </li>`).join("");
+}
+$("fix-connections").addEventListener("click", () => {
+  if (!confirm("Fix connections?\n\nYAMS Dashboard asks Sonarr, Radarr and Prowlarr to back up their settings first, then changes only what the checks found missing.")) return;
+  runFix("all");
+});
+
 // ---------------------------------------------------------------- backups
 const fmtSize = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
 const fmtWhen = (t) => new Date(t * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -886,7 +930,8 @@ $("backup-upload").addEventListener("change", (e) => {
 function render(s) {
   state = s;
   $("version").textContent = s.version ? `v${s.version}` : "";
-  renderSteps(s);
+  document.body.classList.toggle("adopt", s.mode === "adopt");
+  if (s.mode === "adopt") renderChecks(s); else renderSteps(s);
   renderDownloads(s);
   renderApps(s);
   renderExtras(s); renderProwlarrVpn(s);

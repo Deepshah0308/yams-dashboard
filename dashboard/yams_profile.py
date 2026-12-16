@@ -16,6 +16,9 @@ DEFAULT_PORTS = {
     "gluetun": 8000, "flaresolverr": 8191,
 }
 MEDIA_SERVERS = ("jellyfin", "emby", "plex")
+# adopt: an existing YAMS install (Path A), changed only when the user clicks Fix.
+# fresh: a stack this project set up (Path B), wired automatically on first run.
+MODES = ("adopt", "fresh")
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")  # Docker container/network names
 _BASE = re.compile(r"^(/[A-Za-z0-9._~-]+)*$")  # "" or "/sonarr" style URL bases
 
@@ -39,6 +42,20 @@ class Profile:
                "The profile's network isn't a valid Docker network name.")
         _check(data.get("media_server") in MEDIA_SERVERS,
                f"The profile's media_server must be one of {', '.join(MEDIA_SERVERS)}.")
+        _check(data.get("mode", "fresh") in MODES, f"The profile's mode must be one of {', '.join(MODES)}.")
+        networks = data.get("networks", [])
+        _check(isinstance(networks, list) and all(isinstance(n, str) and _NAME.match(n) for n in networks),
+               "The profile's networks must be a list of Docker network names.")
+        custom = data.get("custom", [])
+        # custom: the user's own containers (docker-compose.custom.yaml and friends): shown, logged and
+        # restarted, never rewired. {"container": name, "name": label, "what": text, "published": port}
+        _check(isinstance(custom, list) and all(isinstance(c, dict) and isinstance(c.get("container"), str)
+                                                 and _NAME.match(c["container"]) for c in custom),
+               "The profile's custom containers must each have a valid container name.")
+        for c in custom:
+            pub = c.get("published")
+            _check(pub is None or (isinstance(pub, int) and not isinstance(pub, bool) and 0 < pub < 65536),
+                   f"{c['container']}: published must be a port number.")
         services = data.get("services")
         _check(isinstance(services, dict), "The profile has no services.")
         for name, svc in services.items():
@@ -63,6 +80,18 @@ class Profile:
     def media_server(self):
         return self.data["media_server"]
 
+    @property
+    def custom(self):
+        return self.data.get("custom", [])
+
+    @property
+    def mode(self):
+        return self.data.get("mode", "fresh")
+
+    @property
+    def adopted(self):
+        return self.mode == "adopt"
+
     def container(self, service):
         return self.services.get(service, {}).get("container", service)
 
@@ -71,8 +100,10 @@ class Profile:
 
     def address(self, service):
         """The host to reach a service at: qBittorrent behind gluetun answers on gluetun's name."""
-        via = self.services.get(service, {}).get("via")
-        return self.container(via or service)
+        svc = self.services.get(service, {})
+        if svc.get("host_network"):
+            return "host.docker.internal"  # Plex on the host's network; install.sh maps this name to the host
+        return self.container(svc.get("via") or service)
 
     def url_base(self, service):
         return self.services.get(service, {}).get("url_base", "")
