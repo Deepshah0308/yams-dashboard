@@ -1,5 +1,5 @@
 """
-YAMS for Umbrel - dashboard + auto-configurator.
+YAMS Dashboard - dashboard + auto-configurator for YAMS (https://yams.media).
 
 Pure standard-library Python so it runs on the stock python:alpine image.
   * Serves the setup dashboard (index.html) and a small JSON API.
@@ -23,7 +23,6 @@ import json
 import os
 import re
 import socket
-import socketserver
 import sys
 import threading
 import time
@@ -33,43 +32,49 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import auth
 import backups
 import extras
 import updater
+import yams_profile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "setup"))
 from seed import friendly_password, migrate_container_names, qbit_hash  # noqa: E402  (same helpers the first boot uses)
 
 PREFIX = os.environ.get("APP_PREFIX", "canopy-yams")
-JELLYFIN_PORT = os.environ.get("JELLYFIN_PORT", "8097")
+# Names, ports, URL bases and API key files of this install (docs/BUILD.md section 4).
+PROFILE = yams_profile.load(os.environ.get("PROFILE_PATH", "/config/profile.json"))
+JELLYFIN_PORT = os.environ.get("JELLYFIN_PORT", str(PROFILE.port("jellyfin")))
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE_DIR = os.environ.get("STATE_DIR", "/yams/state")
 WG_PATH = os.environ.get("WG_PATH", "/yams/vpn/wireguard/wg0.conf")
 YAMS_VERSION = os.environ.get("YAMS_VERSION", "")
 DOCKER_SOCK = os.environ.get("DOCKER_SOCK", "/var/run/docker.sock")
-# The dashboard's controls are only served on this socket, which only the router
-# (Caddy, behind your Umbrel login) can reach. The network port serves widgets only.
-API_SOCK = os.environ.get("API_SOCK", "/sock/dashboard.sock")
+# tcp://docker-socket-proxy:2375 when Docker is reached through tecnativa/docker-socket-proxy.
+DOCKER_HOST = os.environ.get("DOCKER_HOST", "")
+# Inside the container this is 0.0.0.0; the installer publishes the port on the LAN address only.
+BIND = os.environ.get("BIND", "0.0.0.0")
+PORT = int(os.environ.get("PORT", "8000"))
+FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 QBIT_CONF = os.environ.get("QBIT_CONF", "/yams/config/qbittorrent/qBittorrent/qBittorrent.conf")
 SECRETS_PATH = f"{STATE_DIR}/secrets.json"
 SETUP_PATH = f"{STATE_DIR}/setup.json"
 
 
-def host(service):
-    return f"{PREFIX}_{service}_1"
+host = PROFILE.container  # container name of a service
 
-
-SONARR = f"http://{host('sonarr')}:8989/sonarr"
-RADARR = f"http://{host('radarr')}:7878/radarr"
-PROWLARR = f"http://{host('prowlarr')}:9696/prowlarr"
-BAZARR = f"http://{host('bazarr')}:6767/bazarr"
-LIDARR = f"http://{host('lidarr')}:8686/lidarr"
-SEERR = f"http://{host('seerr')}:5055"
-SEERR_PORT = os.environ.get("SEERR_PORT", "7475")
-JELLYFIN = f"http://{host('jellyfin')}:8096"
-QBIT_HOST = host("gluetun")  # qBittorrent shares gluetun's network
-GLUETUN = f"http://{host('gluetun')}:8000"
-FLARESOLVERR = f"http://{host('flaresolverr')}:8191/"
+SONARR = PROFILE.url("sonarr")
+RADARR = PROFILE.url("radarr")
+PROWLARR = PROFILE.url("prowlarr")
+BAZARR = PROFILE.url("bazarr")
+LIDARR = PROFILE.url("lidarr")
+SEERR = PROFILE.url("seerr")
+SEERR_PORT = os.environ.get("SEERR_PORT", str(PROFILE.port("seerr")))
+JELLYFIN = PROFILE.url("jellyfin")
+QBIT_HOST = PROFILE.address("qbittorrent")  # gluetun's name when qBittorrent shares its network
+QBIT_PORT = PROFILE.port("qbittorrent")
+GLUETUN = PROFILE.url("gluetun")
+FLARESOLVERR = PROFILE.url("flaresolverr") + "/"
 JELLYFIN_AUTH = 'MediaBrowser Client="YAMS", Device="YAMS dashboard", DeviceId="yams-dashboard", Version="1.0"'
 
 
@@ -90,10 +95,12 @@ def write_json(path, data):
 
 
 def secrets():
-    return read_json(SECRETS_PATH, {})
+    # API keys come from each app's own config file, read now, so they're never copied anywhere.
+    return {**read_json(SECRETS_PATH, {}), **PROFILE.api_keys()}
 
 
-extras.hooks.update(host=host, secrets=secrets)
+extras.hooks.update(host=host, secrets=secrets, url=PROFILE.url, port=PROFILE.port,
+                     url_base=PROFILE.url_base)
 
 
 def http(method, url, body=None, headers=None, timeout=8):
@@ -241,7 +248,7 @@ def _client_values(kind):
     cfg = ARR[kind]
     return {
         "host": QBIT_HOST,
-        "port": 8080,
+        "port": QBIT_PORT,
         "useSsl": False,
         "urlBase": "",
         "username": s.get("username", ""),
@@ -280,7 +287,7 @@ def ensure_download_client(kind, force=False):
     if existing:
         client = existing[0]
         current = {f.get("name"): f.get("value") for f in client.get("fields", [])}
-        settings_wrong = force or (current.get("host") != QBIT_HOST or str(current.get("port")) != "8080"
+        settings_wrong = force or (current.get("host") != QBIT_HOST or str(current.get("port")) != str(QBIT_PORT)
                                    or current.get("username") != values["username"])
         if not settings_wrong and client.get("enable"):
             return True
@@ -987,9 +994,13 @@ def services_now():
 
 class _DockerConnection(httpclient.HTTPConnection):
     def __init__(self, timeout):
-        super().__init__("localhost", timeout=timeout)
+        tcp = urllib.parse.urlparse(DOCKER_HOST) if DOCKER_HOST.startswith("tcp://") else None
+        super().__init__(tcp.hostname if tcp else "localhost", tcp.port if tcp else None, timeout=timeout)
+        self.tcp = bool(tcp)
 
     def connect(self):
+        if self.tcp:
+            return super().connect()
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         sock.settimeout(self.timeout)
         sock.connect(DOCKER_SOCK)
@@ -1014,20 +1025,22 @@ def docker(method, path, timeout=15, body=None):
 
 
 def docker_available():
-    return os.path.exists(DOCKER_SOCK)
+    return bool(DOCKER_HOST) or os.path.exists(DOCKER_SOCK)
 
 
 def project_containers():
-    """{service: {id, state, status}} for this app's containers, or None if Docker is unreachable."""
-    filters = urllib.parse.quote(json.dumps({"label": [f"com.docker.compose.project={PREFIX}"]}))
-    status, body = docker("GET", f"/containers/json?all=1&filters={filters}")
+    """{service: {id, state, status}} for this install's containers, or None if Docker is unreachable.
+    Containers are matched by the names in the profile."""
+    wanted = {host(s[0]): s[0] for s in SERVICES + EXTRA_SERVICES}
+    status, body = docker("GET", "/containers/json?all=1")
     if status != 200:
         return None
     result = {}
     for c in json.loads(body):
-        service = (c.get("Labels") or {}).get("com.docker.compose.service")
-        if service:
-            result[service] = {"id": c["Id"], "state": c.get("State", ""), "status": c.get("Status", "")}
+        for name in c.get("Names") or []:
+            service = wanted.get(name.lstrip("/"))
+            if service:
+                result[service] = {"id": c["Id"], "state": c.get("State", ""), "status": c.get("Status", "")}
     return result
 
 
@@ -1188,7 +1201,7 @@ def after_restore():
 # --------------------------------------------------------------------------- qBittorrent API
 qb_state = {"sid": None, "blocked_until": 0}
 qb_lock = threading.Lock()
-QBIT = f"http://{QBIT_HOST}:8080"
+QBIT = f"http://{QBIT_HOST}:{QBIT_PORT}"
 
 
 def qb_login():
@@ -1627,7 +1640,7 @@ def gather_status():
         "bazarr": service_up(f"{BAZARR}/"),
         "qbittorrent": vpn["connected"] and service_up(f"{QBIT}/api/v2/app/version"),
         "gluetun": vpn["connected"],
-        "flaresolverr": service_up(f"http://{host('flaresolverr')}:8191/health"),
+        "flaresolverr": service_up(f"{PROFILE.url('flaresolverr')}/health"),
     }
     containers = project_containers() if docker_available() else None
     on = extras.enabled_list()
@@ -1682,7 +1695,7 @@ def gather_status():
         "prowlarr_vpn": os.path.exists(PROWLARR_VPN_FLAG),
         "seerr_port": SEERR_PORT,
         "setup": {"message": setup.get("message"), "done": setup.get("done", {})},
-        "login": {"username": s.get("username"), "password": s.get("password")},
+        "login": {"username": s.get("username")},
         "password_job": password_job if time.time() - password_job["at"] < 900 or password_job["running"] else None,
         "jellyfin_port": JELLYFIN_PORT,
         "log_services": [{"service": x, "name": LOG_LABELS[x]} for x in LOG_SERVICES
@@ -1748,13 +1761,20 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
-    def send(self, code, body, ctype="application/json"):
+    def send(self, code, body, ctype="application/json", headers=None):
         payload = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        # The page loads nothing from anywhere else: no CDNs, fonts or trackers.
+        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                         "style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; "
+                         "base-uri 'none'; form-action 'self'")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
@@ -1765,9 +1785,28 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("too big")
         return json.loads(self.rfile.read(length) or b"{}")
 
+    def token(self):
+        return auth.cookie_token(self.headers.get("Cookie"))
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path, query = parsed.path, urllib.parse.parse_qs(parsed.query)
+        if path in ("/", "/index.html"):
+            with open(os.path.join(HERE, "index.html"), "rb") as fh:
+                return self.send(200, fh.read(), "text/html; charset=utf-8")
+        if path.startswith("/fonts/"):
+            name = path[len("/fonts/"):]
+            if re.fullmatch(r"[A-Za-z0-9-]+\.woff2", name) and os.path.isfile(os.path.join(FONTS, name)):
+                with open(os.path.join(FONTS, name), "rb") as fh:
+                    return self.send(200, fh.read(), "font/woff2")
+            return self.send(404, {"error": "Not found"})
+        sess = auth.session(self.token())
+        if path == "/api/session":
+            if not sess:
+                return self.send(401, {"error": "Please sign in.", "has_password": auth.has_password()})
+            return self.send(200, {"csrf": sess["csrf"]})
+        if not sess:
+            return self.send(401, {"error": "Please sign in."})
         if path == "/api/status":
             return self.send(200, status_cache["data"] or gather_status())
         if path == "/api/logs":
@@ -1808,9 +1847,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, widget_stats())
         if path == "/widgets/downloads":
             return self.send(200, widget_downloads())
-        if path in ("/", "/index.html"):
-            with open(os.path.join(HERE, "index.html"), "rb") as fh:
-                return self.send(200, fh.read(), "text/html; charset=utf-8")
         return self.send(404, {"error": "Not found"})
 
     def do_POST(self):
@@ -1819,6 +1855,22 @@ class Handler(BaseHTTPRequestHandler):
         # which this server never gives, so this blocks cross-site requests.
         if self.headers.get("X-Yams-Request") != "1" or self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site"):
             return self.send(403, {"error": "That request didn't come from the YAMS dashboard."})
+        if path == "/api/login":
+            try:
+                password = self.read_body().get("password")
+            except (ValueError, AttributeError):
+                return self.send(400, {"error": "Couldn't read that request."})
+            token, error = auth.login(password)
+            if error:
+                return self.send(401, {"error": error})
+            return self.send(200, {"csrf": auth.session(token)["csrf"]}, headers={"Set-Cookie": auth.set_cookie(token)})
+        if not auth.session(self.token()):
+            return self.send(401, {"error": "Please sign in."})
+        if not auth.check_csrf(self.token(), self.headers.get("X-CSRF-Token")):
+            return self.send(403, {"error": "That request is missing its security token. Reload the page and try again."})
+        if path == "/api/logout":
+            auth.logout(self.token())
+            return self.send(200, {"ok": True}, headers={"Set-Cookie": auth.set_cookie("", 0)})
         if path == "/api/backups/upload":
             try:
                 length = int(self.headers.get("Content-Length") or 0)
@@ -1943,38 +1995,6 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(404, {"error": "Not found"})
 
 
-class WidgetHandler(Handler):
-    """What the shared Umbrel network can reach: the two read-only widgets, nothing else."""
-
-    def do_GET(self):
-        path = urllib.parse.urlparse(self.path).path
-        if path == "/widgets/stats":
-            return self.send(200, widget_stats())
-        if path == "/widgets/downloads":
-            return self.send(200, widget_downloads())
-        return self.send(404, {"error": "Not found"})
-
-    def do_POST(self):
-        return self.send(404, {"error": "Not found"})
-
-
-class UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-    daemon_threads = True
-
-    def get_request(self):
-        request, _ = super().get_request()
-        return request, ("local", 0)
-
-
-def serve_api(path):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    if os.path.exists(path):
-        os.remove(path)
-    server = UnixHTTPServer(path, Handler)
-    os.chmod(path, 0o660)
-    return server
-
-
 def main():
     backups.hooks.update(stop=pause_apps, start=resume_apps, after_restore=after_restore, version=YAMS_VERSION)
     backups.ensure_backup_dir()
@@ -1997,10 +2017,10 @@ def main():
         threading.Thread(target=run_extra_wiring, args=(name,), daemon=True).start()
     threading.Thread(target=status_loop, daemon=True).start()
     threading.Thread(target=connection_watch, daemon=True).start()
-    api = serve_api(API_SOCK)
-    threading.Thread(target=api.serve_forever, daemon=True).start()
-    print(f"[yams] dashboard controls on {API_SOCK}; widgets on :8000", flush=True)
-    ThreadingHTTPServer(("0.0.0.0", 8000), WidgetHandler).serve_forever()
+    if not auth.has_password():
+        print("[yams] No dashboard password yet. Set one with: docker exec -it yams-dashboard python3 auth.py", flush=True)
+    print(f"[yams] dashboard on {BIND}:{PORT}", flush=True)
+    ThreadingHTTPServer((BIND, PORT), Handler).serve_forever()
 
 
 if __name__ == "__main__":

@@ -5,10 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>YAMS</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎬</text></svg>">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&display=swap" rel="stylesheet">
 <style>
+  /* Bundled in fonts/ (SIL Open Font License) so the page never calls out to Google. */
+  @font-face { font-family: "Atkinson Hyperlegible"; font-weight: 400; font-display: swap; src: url(fonts/atkinson-hyperlegible-400.woff2) format("woff2"); }
+  @font-face { font-family: "Atkinson Hyperlegible"; font-weight: 700; font-display: swap; src: url(fonts/atkinson-hyperlegible-700.woff2) format("woff2"); }
+  @font-face { font-family: "Bricolage Grotesque"; font-weight: 200 800; font-display: swap; src: url(fonts/bricolage-grotesque.woff2) format("woff2"); }
   :root {
     --night: #1b1726;
     --stage: #241f33;
@@ -202,6 +203,20 @@
   .down .dot { background: var(--stop); }
   .wait .dot { background: var(--bulb); }
 
+  /* ---------- sign in ---------- */
+  .signin { max-width: 24rem; margin: 0 auto; padding: 18vh 1.5rem 4rem; }
+  .signin h1 { margin: 0 0 1.75rem; }
+  .signin label { display: block; font-weight: 700; margin-bottom: .4rem; }
+  .signin input {
+    display: block; width: 100%; padding: .75rem .9rem; margin-bottom: 1rem;
+    font: 400 1.0625rem var(--body); color: var(--paper);
+    background: var(--stage); border: 2px solid var(--seam); border-radius: var(--radius);
+  }
+  .signin input:focus-visible { outline: 3px solid var(--bulb); outline-offset: 2px; }
+  .signin .btn { width: 100%; }
+  .signin-error { color: var(--stop); margin: 1rem 0 0; min-height: 1.6em; }
+  .signout { margin-left: .75rem; font-weight: 400; }
+
   /* ---------- login ---------- */
   .login {
     margin-top: 1rem;
@@ -366,8 +381,15 @@
 </style>
 </head>
 <body>
-<main>
-  <p class="brand"><b>YAMS</b> on Umbrel <span id="version"></span></p>
+<form class="signin" id="signin" hidden>
+  <h1>YAMS Dashboard</h1>
+  <label for="password">Password</label>
+  <input id="password" name="password" type="password" autocomplete="current-password" required>
+  <button class="btn" type="submit" id="signin-btn">Sign in</button>
+  <p class="signin-error" id="signin-error" role="alert"></p>
+</form>
+<main id="app" hidden>
+  <p class="brand"><b>YAMS</b> Dashboard <span id="version"></span><button class="link-btn signout" id="signout" type="button">Sign out</button></p>
   <h1 id="headline">Getting your media server ready…</h1>
   <p class="ticker" id="ticker"><span class="spark" aria-hidden="true"></span><span id="ticker-text">Starting up</span></p>
 
@@ -549,8 +571,8 @@
     <p class="muted small" style="margin:1rem 0 0">Backups contain your passwords and VPN key, so keep copies somewhere private.</p>
   </div>
 
-  <div class="section-head"><h2 class="section-title">Your login</h2></div>
-  <div class="login">
+  <div class="section-head" hidden><h2 class="section-title">Your login</h2></div>
+  <div class="login" hidden>
     <dl>
       <div class="cred"><dt>Username</dt><dd id="user">…</dd><button class="copy" type="button" data-copy="user">Copy</button></div>
       <div class="cred"><dt>Password</dt><dd id="pass" data-secret>••••••••••••</dd><button class="copy" type="button" id="pass-show">Show</button><button class="copy" type="button" data-copy="pass">Copy</button></div>
@@ -563,7 +585,7 @@
   </div>
 
   <footer>
-    <p>Your library is in Umbrel's Files app under <strong>Downloads → media</strong>. Downloads in progress are in <strong>Downloads → torrents</strong>.</p>
+    <p>Never forward this dashboard's port or put it on the internet. To reach it away from home, use Tailscale or WireGuard.</p>
     <p>Built on <a href="https://yams.media" target="_blank" rel="noopener">YAMS</a>. Need help? Ask on the <a href="https://forum.yams.media" target="_blank" rel="noopener">YAMS forum</a>.</p>
   </footer>
 </main>
@@ -634,10 +656,12 @@ function renderApps(s) {
   $("restart-all").textContent = s.busy_all ? "Restarting all…" : "Restart all";
 }
 
+let csrf = "";
 async function post(url, body) {
-  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-Yams-Request": "1" }, body: JSON.stringify(body || {}) });
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-Yams-Request": "1", "X-CSRF-Token": csrf }, body: JSON.stringify(body || {}) });
   let data = {};
   try { data = await res.json(); } catch (_) {}
+  if (res.status === 401 && url !== "api/login") showSignin();
   if (!res.ok) throw new Error(data.error || "That didn't work.");
   return data;
 }
@@ -797,6 +821,7 @@ $("backup-upload").addEventListener("change", (e) => {
   xhr.open("POST", "api/backups/upload");
   xhr.setRequestHeader("Content-Type", "application/octet-stream");
   xhr.setRequestHeader("X-Yams-Request", "1");
+  xhr.setRequestHeader("X-CSRF-Token", csrf);
   xhr.setRequestHeader("X-Filename", encodeURIComponent(file.name));
   xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) status.textContent = `Uploading ${file.name}\u2026 ${Math.floor(ev.loaded / ev.total * 100)}%`; };
   xhr.onload = () => {
@@ -842,6 +867,7 @@ function render(s) {
 async function refresh() {
   try {
     const res = await fetch("api/status", { cache: "no-store" });
+    if (res.status === 401) return showSignin();
     if (res.ok) render(await res.json());
   } catch (_) {
     $("ticker-text").textContent = "Can't reach YAMS right now. Retrying…";
@@ -1148,8 +1174,52 @@ $("pass-change").addEventListener("click", async () => {
   setTimeout(refresh, 300);
 });
 
-refresh();
-setInterval(refresh, 4000);
+// ---------------------------------------------------------------- sign in
+let refreshTimer = null;
+function showSignin(message) {
+  clearInterval(refreshTimer); refreshTimer = null;
+  $("app").hidden = true;
+  $("signin").hidden = false;
+  if (message) $("signin-error").textContent = message;
+  $("password").focus();
+}
+function showApp(token) {
+  csrf = token;
+  $("signin").hidden = true;
+  $("app").hidden = false;
+  $("password").value = "";
+  $("signin-error").textContent = "";
+  refresh();
+  if (!refreshTimer) refreshTimer = setInterval(refresh, 4000);
+}
+$("signin").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("signin-btn").disabled = true;
+  try {
+    const data = await post("api/login", { password: $("password").value });
+    showApp(data.csrf);
+  } catch (err) {
+    $("signin-error").textContent = err.message;
+    $("password").select();
+  }
+  $("signin-btn").disabled = false;
+});
+$("signout").addEventListener("click", async () => {
+  try { await post("api/logout"); } catch (_) {}
+  csrf = "";
+  showSignin();
+});
+(async () => {
+  try {
+    const res = await fetch("api/session", { cache: "no-store" });
+    const data = await res.json();
+    if (res.ok) return showApp(data.csrf);
+    showSignin(data.has_password === false
+      ? "No password is set yet. On the server, run: docker exec -it yams-dashboard python3 auth.py" : "");
+  } catch (_) {
+    showSignin("Can't reach the dashboard right now. Reload the page to try again.");
+  }
+})();
 </script>
 </body>
 </html>

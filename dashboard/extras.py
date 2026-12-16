@@ -40,7 +40,7 @@ EXTRAS = {
 }
 ORDER = list(EXTRAS)
 
-# Filled in by server.py: host(service) -> container name, secrets() -> dict
+# Filled in by server.py: host(service) -> container name, url(service) -> base URL, secrets() -> dict
 hooks = {}
 
 # TRaSH Guides quality profiles Recyclarr creates (from Recyclarr's own templates)
@@ -79,12 +79,8 @@ def set_flag(name, on):
 
 # --------------------------------------------------------------------------- config files
 def _urls(host):
-    return {
-        "sonarr": f"http://{host('sonarr')}:8989/sonarr",
-        "radarr": f"http://{host('radarr')}:7878/radarr",
-        "lidarr": f"http://{host('lidarr')}:8686/lidarr",
-        "qbittorrent": f"http://{host('gluetun')}:8080",
-    }
+    url = hooks["url"]  # from the profile: right container name, port and URL base
+    return {name: url(name) for name in ("sonarr", "radarr", "lidarr", "qbittorrent")}
 
 
 def _q(value):
@@ -259,7 +255,7 @@ class _Seerr:
 
 
 def seerr_url(host):
-    return f"http://{host('seerr')}:5055"
+    return hooks["url"]("seerr")
 
 
 def seerr_ready(host):
@@ -306,7 +302,7 @@ def setup_seerr(log=print):
 
     login = {"username": s.get("username", ""), "password": s.get("password", ""), "email": "admin@yams.local",
              "serverType": 2}  # 2 = Jellyfin
-    status, _ = api.call("POST", "/auth/jellyfin", dict(login, hostname=host("jellyfin"), port=8096,
+    status, _ = api.call("POST", "/auth/jellyfin", dict(login, hostname=host("jellyfin"), port=hooks["port"]("jellyfin"),
                                                         useSsl=False, urlBase=""))
     if status != 200:
         # Already pointed at Jellyfin (an earlier run got this far): sign in without a hostname.
@@ -326,7 +322,8 @@ def setup_seerr(log=print):
             ids = ",".join(lib["id"] for lib in libraries if lib.get("type") in ("movie", "show"))
             api.call("GET", f"/settings/jellyfin/library?enable={ids}")
 
-    for kind, port, key, base in (("sonarr", 8989, "sonarr_key", "/sonarr"), ("radarr", 7878, "radarr_key", "/radarr")):
+    for kind in ("sonarr", "radarr"):
+        port, key, base = hooks["port"](kind), f"{kind}_key", hooks["url_base"](kind)
         status, existing = api.call("GET", f"/settings/{kind}")
         if status == 200 and existing:
             continue
