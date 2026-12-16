@@ -33,9 +33,33 @@
     -webkit-font-smoothing: antialiased;
   }
   main {
-    max-width: 44rem;
+    max-width: 76rem;
     margin: 0 auto;
-    padding: 3rem 1.5rem 4rem;
+    padding: 2.5rem 1.5rem 4rem;
+  }
+  .feed { max-width: 44rem; }
+  @media (min-width: 1024px) {
+    main { display: grid; grid-template-columns: minmax(20rem, 27rem) minmax(0, 44rem); gap: 5rem; padding-top: 4rem; }
+    .marquee { position: sticky; top: 4rem; align-self: start; }
+    .feed > :first-child, .feed > :first-child .section-title { margin-top: 0; }
+  }
+
+  /* ---------- marquee: one bulb per app, lit by its real status ---------- */
+  .bulbs { list-style: none; display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 1.5rem; padding: 0; }
+  .bulbs li {
+    width: .8rem; height: .8rem; border-radius: 50%;
+    background: var(--seam); box-shadow: inset 0 0 0 1px rgba(255,255,255,.06);
+  }
+  .bulbs .up { background: var(--go); box-shadow: 0 0 10px rgba(126, 214, 160, .55); }
+  .bulbs .wait, .bulbs .busy, .bulbs.logo li { background: var(--bulb); box-shadow: 0 0 10px rgba(255, 194, 75, .55); }
+  .bulbs .down { background: var(--stop); box-shadow: 0 0 10px rgba(255, 138, 122, .6); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  nav.index { display: none; }
+  @media (min-width: 1024px) {
+    nav.index { display: block; margin-top: 2.75rem; padding-top: 1.25rem; border-top: 1px solid var(--seam); }
+    nav.index ul { list-style: none; margin: 0; padding: 0; }
+    nav.index a { display: block; padding: .3rem 0; color: var(--dust); text-decoration: none; }
+    nav.index a:hover { color: var(--paper); }
   }
   a { color: var(--bulb); text-underline-offset: 3px; }
   a:focus-visible, button:focus-visible, summary:focus-visible, textarea:focus-visible, label.file:focus-within {
@@ -51,14 +75,20 @@
     font-weight: 500;
     font-size: 1rem;
     color: var(--dust);
-    margin: 0 0 1.25rem;
+    margin: 0 0 2rem;
+    display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap;
   }
+  .brand #version { font-size: .9rem; }
+  .brand .signout { margin-left: auto; }
   .brand b { color: var(--paper); font-weight: 700; }
   h1 {
-    font-size: clamp(1.9rem, 5vw, 2.6rem);
-    line-height: 1.12;
-    letter-spacing: -0.015em;
-    max-width: 20ch;
+    font-size: clamp(2.1rem, 4.2vw, 3.25rem);
+    font-weight: 800;
+    line-height: 1.05;
+    letter-spacing: -0.025em;
+    max-width: 16ch;
+    margin-bottom: 1.25rem;
+    text-wrap: balance;
   }
   .ticker {
     margin: 1rem 0 0;
@@ -77,8 +107,9 @@
 
   /* ---------- steps on a marquee rail ---------- */
   .section-title {
-    font-size: 1.3rem;
-    margin: 3.25rem 0 1.25rem;
+    font-size: 1.4rem;
+    letter-spacing: -0.01em;
+    margin: 3.5rem 0 1rem;
   }
   ol.rail {
     list-style: none;
@@ -204,8 +235,9 @@
   .wait .dot { background: var(--bulb); }
 
   /* ---------- sign in ---------- */
-  .signin { max-width: 24rem; margin: 0 auto; padding: 18vh 1.5rem 4rem; }
-  .signin h1 { margin: 0 0 1.75rem; }
+  .signin { max-width: 24rem; margin: 0 auto; padding: 20vh 1.5rem 4rem; }
+  .signin h1 { font-size: clamp(3.5rem, 12vw, 5rem); line-height: .9; letter-spacing: -0.04em; margin: 0; }
+  .signin .sub { font: 500 1.25rem var(--display); color: var(--dust); margin: .35rem 0 2.5rem; }
   .signin label { display: block; font-weight: 700; margin-bottom: .4rem; }
   .signin input {
     display: block; width: 100%; padding: .75rem .9rem; margin-bottom: 1rem;
@@ -213,7 +245,7 @@
     background: var(--stage); border: 2px solid var(--seam); border-radius: var(--radius);
   }
   .signin input:focus-visible { outline: 3px solid var(--bulb); outline-offset: 2px; }
-  .signin .btn { width: 100%; }
+  .signin .btn { width: 100%; justify-content: center; }
   .signin-error { color: var(--stop); margin: 1rem 0 0; min-height: 1.6em; }
   .signout { margin-left: .75rem; font-weight: 400; }
 
@@ -226,7 +258,7 @@
   }
   .cred { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; margin: .35rem 0; }
   .cred dt { color: var(--dust); width: 6rem; }
-  .cred dd { margin: 0; font: 400 1rem/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  .cred dd { margin: 0; font: 400 1rem/1.4 var(--body); font-variant-numeric: tabular-nums; }
   .copy {
     appearance: none; border: 0; background: none; color: var(--bulb);
     font: 700 .9rem var(--body); cursor: pointer; padding: .2rem .3rem;
@@ -244,7 +276,7 @@
   details.setup:not([open]) > summary::after { content: "Show steps"; color: var(--bulb); font-size: .95rem; margin-left: .6rem; }
 
   /* ---------- section head with action ---------- */
-  .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin: 3.25rem 0 1.25rem; }
+  .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin: 3.5rem 0 1rem; scroll-margin-top: 2rem; }
   .section-head .section-title { margin: 0; }
   .link-btn {
     appearance: none; border: 0; background: none; padding: .2rem 0; cursor: pointer;
@@ -256,7 +288,7 @@
   ul.dl { list-style: none; margin: 0; padding: 0; }
   ul.dl li { padding: .7rem 0; border-bottom: 1px solid var(--seam); }
   .dl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dl-meta { color: var(--dust); font-size: .9rem; margin-top: .15rem; }
+  .dl-meta { color: var(--dust); font-size: .9rem; margin-top: .15rem; display: flex; gap: 1.1rem; font-variant-numeric: tabular-nums; }
   .bar { height: 6px; border-radius: 99px; background: var(--seam); margin-top: .45rem; overflow: hidden; }
   .bar > span { display: block; height: 100%; background: var(--bulb); border-radius: 99px; transition: width .6s ease; }
   .empty { color: var(--dust); margin: 0; }
@@ -266,18 +298,18 @@
   .btn.small { padding: .45rem .9rem; font-size: .92rem; }
   .app-detail {
     grid-column: 1; margin-top: .3rem; color: var(--dust);
-    font: 400 .8rem/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font: 400 .88rem/1.45 var(--body);
     overflow-wrap: anywhere;
   }
   .busy .dot { background: var(--bulb); animation: pulse 1s ease-in-out infinite alternate; }
   @keyframes pulse { from { opacity: .35; } to { opacity: 1; } }
 
   /* ---------- panels ---------- */
-  .panel { background: var(--stage); border-radius: var(--radius); padding: 1.2rem 1.3rem; }
+  .panel { padding: 0; }
   .panel p { margin: 0 0 .8rem; }
   .ip-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .8rem 1.2rem; margin: 1rem 0 .4rem; }
   .ip-grid dt { color: var(--dust); font-size: .88rem; }
-  .ip-grid dd { margin: .1rem 0 0; font: 400 1rem/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  .ip-grid dd { margin: .1rem 0 0; font: 400 1rem/1.4 var(--body); font-variant-numeric: tabular-nums; }
   .verdict { font-weight: 700; margin: .6rem 0 0; }
   .verdict.good { color: var(--go); }
   .verdict.bad { color: var(--stop); }
@@ -382,16 +414,30 @@
 </head>
 <body>
 <form class="signin" id="signin" hidden>
-  <h1>YAMS Dashboard</h1>
+  <ul class="bulbs logo" aria-hidden="true"><li></li><li></li><li></li><li></li><li></li><li></li><li></li></ul>
+  <h1>YAMS</h1>
+  <p class="sub">Dashboard</p>
   <label for="password">Password</label>
   <input id="password" name="password" type="password" autocomplete="current-password" required>
   <button class="btn" type="submit" id="signin-btn">Sign in</button>
   <p class="signin-error" id="signin-error" role="alert"></p>
 </form>
 <main id="app" hidden>
+  <header class="marquee">
   <p class="brand"><b>YAMS</b> Dashboard <span id="version"></span><button class="link-btn signout" id="signout" type="button">Sign out</button></p>
+  <ul class="bulbs" id="bulbs" aria-label="App status"></ul>
   <h1 id="headline">Getting your media server ready…</h1>
   <p class="ticker" id="ticker"><span class="spark" aria-hidden="true"></span><span id="ticker-text">Starting up</span></p>
+  <nav class="index" aria-label="On this page"><ul>
+    <li><a href="#apps-head">Your apps</a></li>
+    <li><a href="#extras-head">Extras</a></li>
+    <li><a href="#fixes-head">Quick fixes</a></li>
+    <li><a href="#vpn-head">VPN check</a></li>
+    <li><a href="#updates-head">Updates</a></li>
+    <li><a href="#backups-head">Backups</a></li>
+  </ul></nav>
+  </header>
+  <div class="feed">
 
   <details class="setup" id="setup" open>
   <summary><h2 class="section-title">Get started</h2><span class="setup-done" id="setup-done"></span></summary>
@@ -474,14 +520,14 @@
     <p class="empty" id="downloads-empty" hidden>Nothing downloading right now.</p>
   </section>
 
-  <div class="section-head">
+  <div class="section-head" id="apps-head">
     <h2 class="section-title">Your apps</h2>
     <button class="link-btn" id="restart-all" type="button">Restart all</button>
   </div>
   <ul class="apps" id="apps"></ul>
   <p class="muted small" id="docker-note" hidden>YAMS can't reach Docker, so logs and restarts are unavailable. Reinstalling the app usually fixes this.</p>
 
-  <div class="section-head">
+  <div class="section-head" id="extras-head">
     <h2 class="section-title">Extras</h2>
   </div>
   <div class="panel">
@@ -489,7 +535,7 @@
     <ul class="fixes" id="extras"></ul>
   </div>
 
-  <div class="section-head">
+  <div class="section-head" id="fixes-head">
     <h2 class="section-title">Quick fixes</h2>
     <button class="link-btn" id="fix-all" type="button">Fix everything</button>
   </div>
@@ -498,7 +544,7 @@
     <ul class="fixes" id="fixes"></ul>
   </div>
 
-  <div class="section-head">
+  <div class="section-head" id="vpn-head">
     <h2 class="section-title">VPN check</h2>
   </div>
   <div class="panel">
@@ -522,7 +568,7 @@
     </ul>
   </div>
 
-  <div class="section-head">
+  <div class="section-head" id="updates-head">
     <h2 class="section-title">Updates</h2>
     <button class="link-btn" id="updates-check" type="button">Check for updates</button>
   </div>
@@ -543,7 +589,7 @@
     </div>
   </div>
 
-  <div class="section-head">
+  <div class="section-head" id="backups-head">
     <h2 class="section-title">Backups</h2>
     <button class="link-btn" id="backup-now" type="button">Back up now</button>
   </div>
@@ -588,6 +634,7 @@
     <p>Never forward this dashboard's port or put it on the internet. To reach it away from home, use Tailscale or WireGuard.</p>
     <p>Built on <a href="https://yams.media" target="_blank" rel="noopener">YAMS</a>. Need help? Ask on the <a href="https://forum.yams.media" target="_blank" rel="noopener">YAMS forum</a>.</p>
   </footer>
+  </div>
 </main>
 
 <dialog class="logs" id="logs">
@@ -650,6 +697,7 @@ function renderApps(s) {
     rb.disabled = app.tone === "busy" || !!s.busy_all;
     li.querySelector("[data-logs]").hidden = !s.docker;
   }
+  $("bulbs").innerHTML = s.apps.map((a) => `<li class="${esc(a.tone)}" title="${esc(a.name)}: ${esc(a.label)}"><span class="sr">${esc(a.name)}: ${esc(a.label)}</span></li>`).join("");
   $("docker-note").hidden = s.docker;
   $("restart-all").hidden = !s.docker;
   $("restart-all").disabled = !!s.busy_all;
@@ -684,7 +732,7 @@ function renderDownloads(s) {
   $("downloads").innerHTML = dl.items.map((t) => `
     <li>
       <div class="dl-name">${esc(t.name)}</div>
-      <div class="dl-meta">${Math.floor(t.progress * 100)}% \u00b7 \u2193 ${esc(t.speed)}${t.eta ? ` \u00b7 ${esc(t.eta)}` : ""}</div>
+      <div class="dl-meta"><span>${Math.floor(t.progress * 100)}%</span><span>${esc(t.speed)}</span>${t.eta ? `<span>${esc(t.eta)}</span>` : ""}</div>
       <div class="bar"><span style="width:${(t.progress * 100).toFixed(1)}%"></span></div>
     </li>`).join("");
 }
@@ -837,7 +885,7 @@ $("backup-upload").addEventListener("change", (e) => {
 
 function render(s) {
   state = s;
-  $("version").textContent = s.version ? `\u00b7 v${s.version}` : "";
+  $("version").textContent = s.version ? `v${s.version}` : "";
   renderSteps(s);
   renderDownloads(s);
   renderApps(s);
