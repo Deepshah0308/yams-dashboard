@@ -5,11 +5,12 @@ import threading
 from http.server import ThreadingHTTPServer
 
 import pytest
+from secrets import token_urlsafe
 
 import auth
 import server
 
-PASSWORD = "correct horse"
+PASSWORD = token_urlsafe(16)  # made per run so secret scanners never see a literal
 
 
 @pytest.fixture(scope="module")
@@ -156,11 +157,12 @@ def test_malformed_login_body(port):
 
 def test_status_never_returns_the_password(monkeypatch):
     # gather_status talks to every app; only the shape of the login block matters here.
-    monkeypatch.setattr(server, "secrets", lambda: {"username": "yams", "password": "hunter2hunter2"})
+    app_password = token_urlsafe(16)
+    monkeypatch.setattr(server, "secrets", lambda: {"username": "yams", "password": app_password})
     monkeypatch.setattr(server, "http", lambda *a, **k: (0, None))
     monkeypatch.setattr(server, "docker_available", lambda: False)
     data = server.gather_status()
-    assert "hunter2hunter2" not in json.dumps(data)
+    assert app_password not in json.dumps(data)
     assert data["login"] == {"username": "yams"}
 
 
